@@ -23,6 +23,8 @@ import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.ECPoint;
+import org.bouncycastle.jcajce.interfaces.MLDSAPrivateKey;
+import org.bouncycastle.jcajce.interfaces.MLDSAPublicKey;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
@@ -46,7 +48,7 @@ import com.isfs.blekey.util.JsonUtils;
 import com.isfs.blekey.data.SymmetricKey;
 
 @SuppressWarnings("unchecked")
-public class Fido2Authenticator implements java.io.Serializable {
+public class Fido2Authenticator {
 
     private static final Logger logger = LoggerFactory.getLogger(Fido2Authenticator.class);
 
@@ -180,9 +182,9 @@ public class Fido2Authenticator implements java.io.Serializable {
 
         if (aesKey != null) {
             try {
-                ECPrivateKey priv    = (ECPrivateKey) this.keyPair.getPrivate();
+                PrivateKey   priv    = this.keyPair.getPrivate();
                 byte[]       keyMat  = KeyUtils.extractKeyMaterial(priv);
-                byte[]       pt      = buildCredIdPlaintext(COSE_ALG_ES256, keyMat); // 34 bytes
+                byte[]       pt      = buildCredIdPlaintext(KeyUtils.inferCoseAlg(priv), keyMat); // 34 bytes
 
                 // aesKey.encrypt() returns a URL-safe base64 string (the GCM token)
                 String b64token    = aesKey.encrypt(pt);
@@ -616,6 +618,19 @@ public class Fido2Authenticator implements java.io.Serializable {
     }
 
     /**
+     * Returns the JCA signature algorithm name for the given private key.
+     *
+     * @param key The private key
+     * @return JCA algorithm name
+     */
+    public static String getSignatureAlg(PrivateKey key) {
+        if (key instanceof ECPrivateKey) return "SHA256withECDSA";
+        if (key instanceof MLDSAPrivateKey) return "ML-DSA-44";
+        if (key instanceof RSAPrivateKey) return "SHA256withRSA";
+        throw new IllegalArgumentException("Unsupported key type: " + key.getClass().getName());
+    }
+
+    /**
      * Signs data using the specified private key and algorithm.
      *
      * @param toSign The data to sign
@@ -627,8 +642,8 @@ public class Fido2Authenticator implements java.io.Serializable {
      * @throws SignatureException if signing fails
      */
     public byte[] signData(byte[] toSign, PrivateKey key, String alg)
-            throws NoSuchAlgorithmException, InvalidKeyException, SignatureException {
-        Signature signer = Signature.getInstance(alg);
+            throws NoSuchAlgorithmException, InvalidKeyException, SignatureException, NoSuchProviderException {
+        Signature signer = Signature.getInstance(alg, "BC");
         signer.initSign(key);
         signer.update(toSign);
         byte[] result = signer.sign();
@@ -797,6 +812,13 @@ public class Fido2Authenticator implements java.io.Serializable {
             credPublicKeyCOSE.put(3, -257); // alg
             credPublicKeyCOSE.put(-1, ((RSAPublicKey) pubKey).getModulus()); // modulus
             credPublicKeyCOSE.put(-2, ((RSAPublicKey) pubKey).getPublicExponent()); // exponent
+        } else if (pubKey instanceof MLDSAPublicKey) {
+            credPublicKeyCOSE.put(1, 7); // kty: AKP
+            credPublicKeyCOSE.put(3, -48); // alg: ML-DSA-44
+            credPublicKeyCOSE.put(-1, ((MLDSAPublicKey) pubKey).getPublicData()); // raw public key
+        } else {
+            throw new IllegalArgumentException(
+                "Unsupported public key type: " + pubKey.getClass().getName());
         }
         attestedCredDataBytes.write(Cbor.encode(credPublicKeyCOSE));
         return attestedCredDataBytes.toByteArray();
@@ -1198,6 +1220,9 @@ public class Fido2Authenticator implements java.io.Serializable {
         } else if (key instanceof RSAPrivateKey) {
             alg = "SHA256withRSA";
             result.put("alg", -257);
+        } else if (key instanceof MLDSAPrivateKey) {
+            alg = "ML-DSA-44";
+            result.put("alg", -48);
         } else {
             throw new Exception("Unsuported Key Type: " + key.getClass().getName());
         }
@@ -1359,9 +1384,8 @@ public class Fido2Authenticator implements java.io.Serializable {
         ByteArrayOutputStream sigByteStream = new ByteArrayOutputStream();
         sigByteStream.write(authData);
         sigByteStream.write(clientDataHash);
-        String alg = ((kp.getPublic() instanceof ECPublicKey) ? "SHA256withECDSA"
-                : "SHA256withRSA");
-        byte[] signature = signData(sigByteStream.toByteArray(), kp.getPrivate(), alg);
+        byte[] signature = signData(sigByteStream.toByteArray(), kp.getPrivate(),
+                getSignatureAlg(kp.getPrivate()));
 
         saar.put("signature", Base64.getUrlEncoder().encodeToString(signature));
         saar.put("userHandle", "");

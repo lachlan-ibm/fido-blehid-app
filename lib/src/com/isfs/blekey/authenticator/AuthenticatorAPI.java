@@ -212,6 +212,9 @@ public class AuthenticatorAPI {
         info.put(0x04, capabilities);
         info.put(0x05, 4096);
         info.put(0x06, new int[]{2, 1}); // PIN/UV Auth Protocols: 2 preferred, 1 for compatibility
+        info.put(0x0A, java.util.List.of(
+            Map.<String, Object>of("alg", -7, "type", "public-key"),
+            Map.<String, Object>of("alg", -48, "type", "public-key")));
         return success(Cbor.encode(info));
     }
 

@@ -28,9 +28,9 @@ public class CredentialValidator {
 
     private static final Logger logger = LoggerFactory.getLogger(CredentialValidator.class);
 
-    /** Supported COSE algorithm identifiers. ES256 (-7) is the primary FIDO2 algorithm. */
+    /** Supported COSE algorithm identifiers. ES256 and ML-DSA-44 */
     private static final Set<Integer> SUPPORTED_ALGORITHM_SET =
-        new HashSet<>(Arrays.asList(-7));
+        new HashSet<>(Arrays.asList(-7, -48));
 
     /** makeCredential request parameter keys. */
     private static final int KEY_CLIENT_DATA_HASH  = 0x01;
@@ -66,10 +66,23 @@ public class CredentialValidator {
         if (error != null) return CredentialValidationResult.error(error);
 
         CredentialOptions options = parseOptions(req);
-        return determineCredentialType(
+        CredentialValidationResult result = determineCredentialType(
             options.rk,
             options.uv || req.containsKey(KEY_PIN_UV_AUTH_PARAM),
             passkey);
+        result.selectedAlg = selectAlgorithm(getPubKeyCredParams(req));
+        return result;
+    }
+
+    /** Returns the first supported COSE alg in RP preference order. */
+    static int selectAlgorithm(List<Map<String, Object>> pubKeyCredParams) {
+        for (Map<String, Object> param : pubKeyCredParams) {
+            Object alg = param.get("alg");
+            if (alg instanceof Number && SUPPORTED_ALGORITHM_SET.contains(((Number) alg).intValue())) {
+                return ((Number) alg).intValue();
+            }
+        }
+        throw new IllegalStateException("No supported algorithm in pubKeyCredParams");
     }
 
     // -------------------------------------------------------------------------
@@ -197,6 +210,8 @@ public class CredentialValidator {
 class CredentialValidationResult {
     final CredentialType type;
     final Ctap2StatusCode errorCode;
+    /** COSE alg selected from pubKeyCredParams (default ES256). */
+    int selectedAlg = -7;
 
     CredentialValidationResult(CredentialType type, Ctap2StatusCode errorCode) {
         this.type = type;

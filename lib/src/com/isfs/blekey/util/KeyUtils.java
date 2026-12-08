@@ -68,6 +68,9 @@ import org.bouncycastle.crypto.params.HKDFParameters;
 import org.bouncycastle.crypto.digests.SHA256Digest;
 import org.bouncycastle.jcajce.provider.asymmetric.util.EC5Util;
 import org.bouncycastle.math.ec.FixedPointCombMultiplier;
+import org.bouncycastle.jcajce.interfaces.MLDSAPrivateKey;
+import org.bouncycastle.jcajce.spec.MLDSAParameterSpec;
+import org.bouncycastle.jcajce.spec.MLDSAPrivateKeySpec;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -315,6 +318,7 @@ public class KeyUtils {
     private static final String RSA_ALGORITHM = "RSA";
     private static final String ED25519_ALGORITHM = "Ed25519";
     private static final String EDDSA_ALGORITHM = "EdDSA";
+    private static final String MLDSA44_ALGORITHM = "ML-DSA-44";
 
     // COSE Elliptic Curve Parameters
     private static final int COSE_EC_CRV = -1;  // Curve
@@ -395,6 +399,9 @@ public class KeyUtils {
             }
             else if (ED25519_ALGORITHM.equals(alg)) {
                 return getE25519KeyPair();
+            }
+            else if (MLDSA44_ALGORITHM.equals(alg)) {
+                return getMLDSA44KeyPair();
             }
         } catch (Exception e) {
             logger.error("Error generating key pair: " + e.getMessage(), e);
@@ -1008,6 +1015,16 @@ public class KeyUtils {
         return kpg.generateKeyPair();
     }
 
+    private static KeyPair getMLDSA44KeyPair() throws Exception {
+        // ML-DSA is not in the JDK 17 JCA: the BC provider must be named explicitly
+        ensureBouncyCastleProvider();
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance(MLDSA44_ALGORITHM, BOUNCY_CASTLE_PROVIDER_NAME);
+        kpg.initialize(MLDSAParameterSpec.ml_dsa_44);
+        return kpg.generateKeyPair();
+    }
+
+
+
     public static KeyPair generateKeyPair(String alg, int keySize)
             throws NoSuchAlgorithmException, NoSuchProviderException {
         // Ensure BouncyCastle is available for specialized curves
@@ -1568,7 +1585,14 @@ public class KeyUtils {
      * @throws UnsupportedOperationException if the key type is not supported
      */
     public static byte[] extractKeyMaterial(PrivateKey key) {
-        if (key instanceof ECPrivateKey) {
+        if (key instanceof MLDSAPrivateKey) {
+            byte[] seed = ((MLDSAPrivateKey) key).getSeed();
+            if (seed == null || seed.length != 32) {
+                throw new UnsupportedOperationException("ML-DSA key has no 32-byte seed");
+            }
+            return seed;
+        }
+        else if (key instanceof ECPrivateKey) {
             byte[] s = ((ECPrivateKey) key).getS().toByteArray();
             // BigInteger may have a leading 0x00 sign byte — normalise to 32 bytes
             byte[] out = new byte[32];
@@ -1589,6 +1613,12 @@ public class KeyUtils {
      * @throws UnsupportedOperationException if the key type is not recognised
      */
     public static int inferCoseAlg(PrivateKey key) {
+        if (key instanceof MLDSAPrivateKey) {
+            String name = ((MLDSAPrivateKey) key)
+                .getParameterSpec().getName();
+            if (MLDSA44_ALGORITHM.equals(name)) return -48;
+            throw new UnsupportedOperationException("Unsupported ML-DSA parameter set: " + name);
+        }
         if (key instanceof ECPrivateKey) return -7;   // ES256
         throw new UnsupportedOperationException(
             "Unknown COSE alg for key type: " + key.getAlgorithm());
@@ -1620,6 +1650,13 @@ public class KeyUtils {
             ECPrivateKey priv = (ECPrivateKey) kf.generatePrivate(privSpec);
             ECPublicKey  pub  = getPubKey(priv);
             return new KeyPair(pub, priv);
+        }
+        if (coseAlg == -48) { // ML-DSA-44
+            ensureBouncyCastleProvider();
+            KeyFactory kf = KeyFactory.getInstance(MLDSA44_ALGORITHM, BOUNCY_CASTLE_PROVIDER_NAME);
+            MLDSAPrivateKey priv = (MLDSAPrivateKey) kf.generatePrivate(
+                new MLDSAPrivateKeySpec(MLDSAParameterSpec.ml_dsa_44, keyMaterial));
+            return new KeyPair(priv.getPublicKey(), priv);
         }
         throw new UnsupportedOperationException("Unsupported COSE alg: " + coseAlg);
     }

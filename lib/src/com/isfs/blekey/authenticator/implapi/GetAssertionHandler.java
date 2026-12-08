@@ -212,7 +212,8 @@ public class GetAssertionHandler {
             bb.put(authData);
             bb.put(clientDataHash);
             byte[] sig = authenticator.signData(
-                bb.array(), authenticator.getPrivKey(), "SHA256withECDSA");
+                bb.array(), authenticator.getPrivKey(),
+                Fido2Authenticator.getSignatureAlg(authenticator.getPrivKey()));
 
             Map<Integer, Object> rsp = new HashMap<>();
             rsp.putAll(Map.of(0x01, cred, 0x02, authData, 0x03, sig));

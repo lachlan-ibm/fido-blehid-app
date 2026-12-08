@@ -103,7 +103,8 @@ public class MakeCredentialHandler {
 
         AttestationMaterial attestation =
             AttestationBuilder.loadAttestationMaterial(validation.type, txn);
-        Fido2Authenticator authenticator = validateAndCreateAuthenticator(txn, req);
+        Fido2Authenticator authenticator =
+            validateAndCreateAuthenticator(txn, req, validation.selectedAlg);
         if (authenticator == null) return CtapResponse.error(Ctap2StatusCode.OTHER);
 
         CredentialCreationResult credentialResult =
@@ -121,9 +122,11 @@ public class MakeCredentialHandler {
     }
 
     private static Fido2Authenticator validateAndCreateAuthenticator(
-            CtapTxn txn, Map<Integer, Object> req) {
+            CtapTxn txn, Map<Integer, Object> req, int coseAlg) {
         try {
-            Fido2Authenticator a = new Fido2Authenticator();
+            Fido2Authenticator a = (coseAlg == -48)
+                ? new Fido2Authenticator("ML-DSA-44")
+                : new Fido2Authenticator();
             byte[] rpIdBytes = CredentialSeedDeriver.extractRpIdBytes(req.get(0x02));
             AppConfig appConfig = AuthenticatorAPI.getAppConfig();
 

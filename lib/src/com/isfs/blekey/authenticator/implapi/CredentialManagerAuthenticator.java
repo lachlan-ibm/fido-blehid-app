@@ -3,6 +3,7 @@
  */
 package com.isfs.blekey.authenticator.implapi;
 
+import com.isfs.blekey.util.KeyUtils;
 import com.isfs.blekey.authenticator.AuthenticatorAPI;
 import com.isfs.blekey.authenticator.Fido2Authenticator;
 import com.isfs.blekey.data.Passkey;
@@ -111,7 +112,8 @@ public final class CredentialManagerAuthenticator {
                 requestJson, authenticator.getCredId(), passkey, lph, passkeyFile);
 
         return normaliseAttestationResponse(raw,
-                authenticator.getKeyPair().getPublic().getEncoded());
+                authenticator.getKeyPair().getPublic().getEncoded(),
+                KeyUtils.inferCoseAlg(authenticator.getPrivKey()));
     }
 
     // -------------------------------------------------------------------------
@@ -218,7 +220,7 @@ public final class CredentialManagerAuthenticator {
 
     @SuppressWarnings("unchecked")
     private static String normaliseAttestationResponse(
-            String json, byte[] subjectPublicKeyInfoDer) throws Exception {
+            String json, byte[] subjectPublicKeyInfoDer, int coseAlg) throws Exception {
 
         Map<String, Object> result =
                 (Map<String, Object>) JsonUtils.decode(json, Map.class);
@@ -247,7 +249,7 @@ public final class CredentialManagerAuthenticator {
             rsp.put("publicKey", Base64.getUrlEncoder().withoutPadding()
                     .encodeToString(subjectPublicKeyInfoDer));
         }
-        rsp.put("publicKeyAlgorithm", -7);
+        rsp.put("publicKeyAlgorithm", coseAlg);
 
         result.put("clientExtensionResults", new HashMap<>());
         result.remove("getClientExtensionResults");
@@ -287,7 +289,6 @@ public final class CredentialManagerAuthenticator {
 
     @SuppressWarnings("unchecked")
     private static String selectJcaAlg(String json) {
-        final int COSE_ES256 = -7;
         if (json != null) {
             try {
                 Map<String, Object> obj = (Map<String, Object>) JsonUtils.decode(json, Map.class);
@@ -297,9 +298,10 @@ public final class CredentialManagerAuthenticator {
                     if (params != null) {
                         for (Map<String, Object> p : params) {
                             Object alg = p.get("alg");
-                            if (alg instanceof Number
-                                    && ((Number) alg).intValue() == COSE_ES256) {
-                                return "ECDSA";
+                            if (alg instanceof Number) {
+                                int a = ((Number) alg).intValue();
+                                if (a == -7) return "ECDSA";
+                                if (a == -48) return "ML-DSA-44";
                             }
                         }
                     }

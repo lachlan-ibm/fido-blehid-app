@@ -23,6 +23,8 @@ import org.bouncycastle.asn1.x509.GeneralNames;
 import org.bouncycastle.asn1.x509.KeyPurposeId;
 import org.bouncycastle.asn1.x509.KeyUsage;
 import org.bouncycastle.asn1.x509.SubjectKeyIdentifier;
+import org.bouncycastle.jcajce.interfaces.MLDSAPrivateKey;
+import org.bouncycastle.jcajce.interfaces.MLDSAPublicKey;
 import org.bouncycastle.cert.CertIOException;
 import org.bouncycastle.cert.X509v1CertificateBuilder;
 import org.bouncycastle.cert.X509v3CertificateBuilder;
@@ -169,8 +171,14 @@ public class CertUtils implements java.io.Serializable {
         if (addExtensions != null) {
             certBuilder = addExtensions.apply(certBuilder);
         }
+        String signingAlgorithm = "SHA256withRSA";
+        if (signKP.getPrivate() instanceof ECPrivateKey) {
+            signingAlgorithm = "SHA256withECDSA";
+        } else if (signKP.getPrivate() instanceof MLDSAPrivateKey) {
+            signingAlgorithm = "ML-DSA-44";
+        }
         result = new JcaX509CertificateConverter()
-                .getCertificate(certBuilder.build(new JcaContentSignerBuilder("SHA256withRSA")
+                .getCertificate(certBuilder.build(new JcaContentSignerBuilder(signingAlgorithm)
                         .setProvider("BC").build(signKP.getPrivate())));
 
         return result;
@@ -211,9 +219,11 @@ public class CertUtils implements java.io.Serializable {
         String javaAglName = "SHA256withRSA";
         if(signKeyPair.getPrivate() instanceof ECPrivateKey) {
                 javaAglName = "SHA256withECDSA";
+        } else if (signKeyPair.getPrivate() instanceof MLDSAPrivateKey) {
+                javaAglName = "ML-DSA-44";
         }
         result = new JcaX509CertificateConverter().getCertificate(certBuilder.build(
-                new JcaContentSignerBuilder(javaAglName).build(signKeyPair.getPrivate())));
+                new JcaContentSignerBuilder(javaAglName).setProvider("BC").build(signKeyPair.getPrivate())));
 
         return result;
     }
@@ -257,6 +267,8 @@ public class CertUtils implements java.io.Serializable {
             return generateRsaCaCert(dn, keyPair, days, addSki);
         } else if (pubKey instanceof ECPublicKey) {
             return generateEcCaCert(dn, keyPair, days, addSki);
+        } else if (pubKey instanceof MLDSAPublicKey) {
+            return generateMlDsaCaCert(dn, keyPair, days, addSki);
         } else {
             throw new Exception("Invalid keypair found");
         }
@@ -268,8 +280,7 @@ public class CertUtils implements java.io.Serializable {
         Security.addProvider(new org.bouncycastle.jce.provider.BouncyCastleProvider());
         X509Certificate result = null;
 
-        X509v3CertificateBuilder certBuilder = certificateBuilder(dn, keyPair.getPublic(),
-                days);
+        X509v3CertificateBuilder certBuilder = certificateBuilder(dn, keyPair.getPublic(), days);
         // usage restrictions
         certBuilder.addExtension(Extension.keyUsage, false, new KeyUsage(
                 KeyUsage.cRLSign | KeyUsage.keyCertSign | KeyUsage.digitalSignature));
@@ -307,6 +318,25 @@ public class CertUtils implements java.io.Serializable {
         result = new JcaX509CertificateConverter().getCertificate(certBuilder.build(
                 new JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.getPrivate())));
         return result;
+    }
+
+    private static X509Certificate generateMlDsaCaCert(String dn, KeyPair keyPair, int days,
+            boolean addSki) throws CertificateEncodingException, CertIOException,
+            OperatorCreationException, CertificateException, NoSuchAlgorithmException {
+        Security.addProvider(new org.bouncycastle.jce.provider.BouncyCastleProvider());
+    
+        X509v3CertificateBuilder certBuilder = certificateBuilder(dn, keyPair.getPublic(), days);
+        certBuilder.addExtension(Extension.keyUsage, false,
+                new KeyUsage(KeyUsage.keyCertSign | KeyUsage.digitalSignature));
+        JcaX509ExtensionUtils extUtils = new JcaX509ExtensionUtils();
+        if (addSki) {
+            SubjectKeyIdentifier ski = extUtils.createSubjectKeyIdentifier(keyPair.getPublic());
+            certBuilder.addExtension(Extension.subjectKeyIdentifier, false, ski);
+        }
+        certBuilder.addExtension(Extension.basicConstraints, false, new BasicConstraints(true));
+        return new JcaX509CertificateConverter().getCertificate(certBuilder.build(
+                new JcaContentSignerBuilder("ML-DSA-44").setProvider("BC")
+                        .build(keyPair.getPrivate())));
     }
 
     private static X509Certificate generateTPMCert(X509Certificate caCert, String dn, int days,
